@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS revisions (
     title TEXT NOT NULL, venue TEXT NOT NULL, zone TEXT NOT NULL,
     starts TEXT NOT NULL, ends TEXT NOT NULL,
     seats INTEGER NOT NULL CHECK(seats > 0), question TEXT NOT NULL,
+    automatic INTEGER NOT NULL DEFAULT 0 CHECK(automatic IN (0,1)),
     note TEXT NOT NULL DEFAULT '', decided TEXT,
     UNIQUE(team, id)
 );

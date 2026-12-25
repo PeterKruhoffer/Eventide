@@ -22,8 +22,8 @@ h3,p{margin:0 0 14px}
 p{color:#516765}
 p:last-child{margin-bottom:0}
 label{display:block;font-weight:600;font-size:14px;margin:16px 0}
-input,button{font:inherit;border-radius:9px;padding:11px 14px}
-input{display:block;width:100%;min-width:0;margin-top:6px;border:1px solid #b5c6bf;background:white;font:normal 16px system-ui;color:inherit}
+input,select,button{font:inherit;border-radius:9px;padding:11px 14px}
+input,select{display:block;width:100%;min-width:0;margin-top:6px;border:1px solid #b5c6bf;background:white;font:normal 16px system-ui;color:inherit}
 button{background:#11655d;border:none;color:white;cursor:pointer;font-weight:600}
 button:hover{background:#174644}
 .link,.link:hover{background:none;padding:6px 0 6px 16px;text-decoration:underline}

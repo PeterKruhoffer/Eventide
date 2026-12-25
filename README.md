@@ -29,16 +29,19 @@ cargo run --locked
 ```
 
 1. Open `http://127.0.0.1:8000/` with the manager key. Save a draft with a
-   local start and end in an IANA time zone. Submit the saved draft.
+   local start and end in an IANA time zone. Under **New requests**, leave
+   **Manual review** selected or choose **Automatic acceptance** to confirm
+   new guests immediately while seats remain. Submit the saved draft.
 2. Sign out and use the administrator key. Reject with a note for changes
    or approve to publish. Only a saved, submitted version can go live.
 3. Share the public registration link. Guests request a seat with a name,
    email and answer. The first submission per case-insensitive email wins.
    Email ownership isn't verified. Retries never reveal an existing answer
-   or a staff decision. There are no automatic confirmations or emails.
-4. Either staff role can accept guests from the private roster. New requests
-   stay pending even at capacity. Revisions don't change the live form or
-   limit until approved. Existing answers keep their original questions.
+   or a staff decision. Guests see their result on screen. No email is sent.
+4. Either staff role can accept pending guests from the private roster.
+   At capacity, new requests stay pending in both modes. Approval switches
+   the form, seat limit and policy together. Existing bookings keep their
+   status and original questions. Adding seats never promotes pending guests.
 
 ## Check the workflow
 

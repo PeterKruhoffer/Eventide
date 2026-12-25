@@ -107,6 +107,10 @@ def workflow(url, keys, outsider):
                  other.act('accept', 2, 409, team='harbour', guest=1)]:
         assert all(private not in page for private in ['Curator', 'lee@example.org', 'Correct the venue'])
     assert 'Harbour Night' not in other.get('/staff')
+    draft.update(seats=2, question='Favourite colour', title='Harbour Morning', automatic=1)
+    manager.act('save', 2, **draft)
+    assert 'Pending review' in visitor.post(EVENT, name='Lou', email='lou@example.org', revision=2, answer='Chef')
+    assert '0 of 1 seats filled' in manager.get('/staff')
     barrier = Barrier(2)
 
     def accept(client, guest_id):
@@ -117,23 +121,36 @@ def workflow(url, keys, outsider):
 
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(accept, [manager, admin], [1, 2])) == [200, 409]
-    draft.update(seats=2, question='Favourite colour', title='Harbour Morning')
-    manager.act('save', 2, **draft)
-    visitor.post(EVENT, name='Lou', email='lou@example.org', revision=2, answer='Chef')
     for step in ['draft', 'submit', 'reject']:
         if step == 'submit':
             manager.act('submit', 3)
         if step == 'reject':
             admin.act('reject', 3, note='Check time')
         page = visitor.get(EVENT)
-        assert 'Job title' in page and '1 seat ·' in page and 'Morning' not in page and 'colour' not in page
+        assert 'Job title' in page and '1 seat · Manual review' in page and 'Morning' not in page and 'colour' not in page
+        assert 'Pending review' in visitor.post(EVENT, name=step, email=f'{step}@example.org', revision=2, answer='Artist')
         assert 'No seats left' in admin.act('accept', 2, 409, guest=3)
     manager.act('save', 3, **draft)
     manager.act('submit', 4)
     admin.act('approve', 4)
     visitor.post(EVENT, 422, name='Pat', email='pat@example.org', revision=2, answer='Old')
-    visitor.post(EVENT, name='Pat', email='pat@example.org', revision=4, answer='Azure')
-    assert '2 of 2 seats filled' in manager.act('accept', 4, guest=3)
+    assert '2 seats · Automatic acceptance' in visitor.get(EVENT)
+    assert 'Already applied' in visitor.post(EVENT, name='Lou', email='LOU@example.org', revision=4, answer='Replacement')
+    assert '1 of 2 seats filled' in manager.get('/staff')
+    barrier = Barrier(3)
+
+    def book(name):
+        client = Browser(url)
+        barrier.wait(timeout=5)
+        return client.post(EVENT, name=name, email=f'{name}@example.org', revision=4, answer='Azure')
+
+    with ThreadPoolExecutor(3) as pool:
+        pages = list(pool.map(book, ['Pat', 'PAT', 'Jo']))
+    for outcome in ['Seat confirmed', 'Already applied', 'The event is full']:
+        assert sum(outcome in page for page in pages) == 1
+    roster = manager.get('/staff')
+    assert roster.count('pat@example.org') == 1 and 'Replacement' not in roster
+    assert '2 of 2 seats filled' in roster
     manager.post('/logout')
     assert 'Curator' not in manager.get('/staff')
 
@@ -157,5 +174,5 @@ if __name__ == '__main__':
             for text in ['2 of 2 seats filled', 'Correct the venue', 'Check time', 'V2 · Approved',
                          'Job title: <strong>Chef', 'Favourite colour: <strong>Azure', 'Curator', 'Designer']:
                 assert text in roster, text
-            assert roster.count('>Accepted<') == 2 and roster.count('>Pending<') == 2
+            assert roster.count('>Accepted<') == 2 and roster.count('>Pending<') == 6
     print('Booking workflow passed, including concurrent acceptance and restart.')

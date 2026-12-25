@@ -34,6 +34,18 @@ fn configure() -> ApplicationBuilder {
 }
 
 fn main() -> ExitCode {
+    if std::path::Path::new(DB).exists() {
+        let mut db = Connection::open(DB).expect("Open database");
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        if tx.table_exists(None, "revisions").unwrap()
+            && !tx.column_exists(None, "revisions", "automatic").unwrap()
+        {
+            tx.execute_batch("ALTER TABLE revisions ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0 CHECK(automatic IN (0,1))").expect("Upgrade booking policy");
+        }
+        tx.commit().unwrap();
+    }
     if std::env::args().nth(1).as_deref() == Some("team:create") {
         let team = std::env::args().nth(2).unwrap_or_default();
         if !(1..=64).contains(&team.len())
@@ -154,13 +166,14 @@ struct Revision {
     starts: String,
     ends: String,
     seats: i64,
+    automatic: bool,
     question: String,
     note: String,
 }
 
 fn latest(db: &Connection, team: &str, approved_only: bool) -> Result<Option<Revision>> {
     db.query_row(
-        "SELECT id,version,state,title,venue,zone,starts,ends,seats,question,note
+        "SELECT id,version,state,title,venue,zone,starts,ends,seats,question,note,automatic
         FROM revisions WHERE team=? AND (NOT ? OR state='Approved') ORDER BY id DESC LIMIT 1",
         params![team, approved_only],
         |r| {
@@ -176,10 +189,19 @@ fn latest(db: &Connection, team: &str, approved_only: bool) -> Result<Option<Rev
                 seats: r.get(8)?,
                 question: r.get(9)?,
                 note: r.get(10)?,
+                automatic: r.get(11)?,
             })
         },
     )
     .optional()
+}
+
+fn filled_seats(db: &Connection, team: &str) -> Result<i64> {
+    db.query_row(
+        "SELECT count(*) FROM guests WHERE team=? AND accepted",
+        [team],
+        |r| r.get(0),
+    )
 }
 
 async fn public(r: Request) -> laravel::Result<Response> {
@@ -207,18 +229,20 @@ async fn public(r: Request) -> laravel::Result<Response> {
                 "Enter your name, a valid email and the required answer (up to 250 bytes each).";
             return Ok(views::signup(&token, &live, Some(message)));
         }
-        db.execute(
-            "INSERT INTO guests(team,revision,name,email,answer) VALUES(?,?,?,?,?)
+        let accepted = live.automatic && filled_seats(db, &team)? < live.seats;
+        let inserted = db.execute(
+            "INSERT INTO guests(team,revision,name,email,answer,accepted) VALUES(?,?,?,?,?,?)
              ON CONFLICT(team,email) DO NOTHING",
             params![
                 team,
                 live.id,
                 form.field("name"),
                 email,
-                form.field("answer")
+                form.field("answer"),
+                accepted
             ],
         )?;
-        Ok(views::pending(&live))
+        Ok(views::receipt(&live, (inserted == 1).then_some(accepted)))
     })
     .await)
 }
@@ -242,11 +266,7 @@ async fn staff(r: Request) -> laravel::Result<Response> {
         };
         let live = latest(db, &team, true)?;
         let current = latest(db, &team, false)?;
-        let filled: i64 = db.query_row(
-            "SELECT count(*) FROM guests WHERE team=? AND accepted",
-            [&team],
-            |r| r.get(0),
-        )?;
+        let filled = filled_seats(db, &team)?;
         let desk = Desk {
             team: &team,
             role: &role,
@@ -327,11 +347,11 @@ impl Desk<'_> {
                     return Ok(Some((422, "End must be after start.")));
                 }
                 db.execute(
-                    "INSERT INTO revisions(team,version,state,title,venue,zone,starts,ends,seats,question)
-                     VALUES(?,?,'Draft',?,?,?,?,?,?,?)",
+                    "INSERT INTO revisions(team,version,state,title,venue,zone,starts,ends,seats,question,automatic)
+                     VALUES(?,?,'Draft',?,?,?,?,?,?,?,?)",
                     params![self.team, self.live.map_or(1, |r| r.version + 1),
                         f.field("title"), f.field("venue"), f.field("zone"), f.field("starts"),
-                        f.field("ends"), seats, f.field("question")],
+                        f.field("ends"), seats, f.field("question"), f.field("automatic") == "1"],
                 )?;
             }
             ("Manager", "submit", "Draft") => {

@@ -40,12 +40,22 @@ pub fn login(token: &str, failed: bool) -> Response {
     }).with_status(if failed{401}else{200})
 }
 
+impl Revision {
+    fn policy(&self) -> &'static str {
+        if self.automatic {
+            "Automatic acceptance"
+        } else {
+            "Manual review"
+        }
+    }
+}
+
 fn details(r: &Revision) -> Markup {
     let when = |s: &str| s.replace('T', " · ");
     html! {small {"Version " (r.version)} h2 {(r.title)}
         p {strong {(r.venue)}}
         p {(when(&r.starts)) " to " @if r.starts.get(..10)==r.ends.get(..10) {(r.ends.get(11..).unwrap_or_default())} @else {(when(&r.ends))} br; (r.zone)}
-        b {(r.seats) @if r.seats==1 {" seat"} @else {" seats"} " · Manual review"}
+        b {(r.seats) @if r.seats==1 {" seat"} @else {" seats"} " · " (r.policy())}
     }
 }
 
@@ -54,7 +64,9 @@ pub fn signup(token: &str, r: &Revision, error: Option<&str>) -> Response {
         div class="grid public" {
             article {(print()) section {(details(r))}}
             section {small {"Guest registration"} h1 {"Request a seat"}
-                p {"Your host reviews each request. A seat isn’t guaranteed."}
+                @if r.automatic {
+                    p {"If a seat is available, we’ll confirm it immediately. If the event is full, your request stays pending for the host to review."}
+                } @else {p {"Your host reviews each request. A seat isn’t guaranteed."}}
                 @if let Some(e)=error {p role="alert" {(e)}}
                 form method="post" {(hidden(token,r.id))
                     label {"Full name" input name="name" autocomplete="name" required maxlength="250";}
@@ -67,19 +79,40 @@ pub fn signup(token: &str, r: &Revision, error: Option<&str>) -> Response {
     }).with_status(if error.is_some(){422}else{200})
 }
 
-pub fn pending(r: &Revision) -> Response {
+pub fn receipt(r: &Revision, accepted: Option<bool>) -> Response {
+    let (title, message) = match accepted {
+        None => (
+            "Already applied",
+            "We kept the original request for this email. No new seat was booked. Contact the host to check your status.",
+        ),
+        Some(true) => (
+            "Seat confirmed",
+            "You have a seat. No further approval is needed.",
+        ),
+        Some(false) if r.automatic => (
+            "Pending review",
+            "The event is full. Your request is with the host. You don’t have a confirmed seat.",
+        ),
+        Some(false) => (
+            "Pending review",
+            "Your request is with the host. This is not a seat confirmation.",
+        ),
+    };
     page(
-        "Pending review",
+        title,
         html! {},
         html! {article class="login" {(print()) section {
-            small {(r.title)} h1 {"Pending review"} p {"Your request is with the host. This is not a seat confirmation."}
-            p {"Already applied? We keep only the first request for each email."}
+            small {(r.title)} h1 {(title)} p {(message)}
         }}},
     )
 }
 
 fn editor(token: &str, r: Option<&Revision>, retry: Option<&Form>) -> Markup {
     let value = |key, original: String| retry.map_or(original, |f| f.field(key).to_owned());
+    let automatic = retry.map_or_else(
+        || r.is_some_and(|x| x.automatic),
+        |f| f.field("automatic") == "1",
+    );
     html! {form method="post" {(hidden(token,r.map_or(0,|x|x.id)))
         @for (key,label,kind,original) in [
             ("title","Event title","text",r.map(|x|x.title.clone())),("venue","Venue","text",r.map(|x|x.venue.clone())),
@@ -89,6 +122,11 @@ fn editor(token: &str, r: Option<&Revision>, retry: Option<&Form>) -> Markup {
             ("question","Required question","text",Some(r.map_or("Job title",|x|&x.question).into()))] {
             label {(label) input name=(key) type=(kind) value=(value(key,original.unwrap_or_default())) required maxlength="250";}
         }
+        label {"New requests" select name="automatic" {
+            option value="0" selected[!automatic] {"Manual review"}
+            option value="1" selected[automatic] {"Automatic acceptance"}
+        }}
+        p {"Automatic acceptance confirms new requests while seats remain. Existing requests keep their status."}
         button name="action" value="save" {"Save draft"}
     }}
 }
@@ -165,7 +203,7 @@ impl Desk<'_> {
                     }
                     div {
                         @if let Some(r)=self.live {
-                            section class="live" {small {"Live · Version " (r.version)} h2 {(r.title)} a href=(format!("/event/{}",self.team)) {"Open public registration ↗"}}
+                            section class="live" {small {"Live · Version " (r.version) " · " (r.policy())} h2 {(r.title)} a href=(format!("/event/{}",self.team)) {"Open public registration ↗"}}
                             section {small {"Private"} h2 {"Guest roster"} b {(self.filled) " of " (r.seats) " seats filled"}
                                 @if self.filled>=r.seats {p {"No seats left. Further requests stay pending."}}
                                 @if guests.is_empty() {p {"No requests yet. Share the public link to invite guests."}}
